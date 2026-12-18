@@ -6,7 +6,7 @@ python-multipart>=0.0.9
 # Database (SQLite dev / PostgreSQL prod)
 sqlalchemy>=2.1.10
 alembic>=1.20.1  # schema migrations, applied automatically at startup (app/migrate.py)
-psycopg2-binary>=2.9.9
+psycopg2-binary>=2.9.13
 
 # Configuration
 pydantic>=2.14.4
