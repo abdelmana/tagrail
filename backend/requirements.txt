@@ -27,7 +27,7 @@ boto3>=1.34.0
 botocore>=1.34.0
 
 # Agentic AI (Strands Agents on Amazon Bedrock)
-strands-agents==1.57.2
+strands-agents==1.69.0
 
 # Excel reports (write-only, constant_memory)
 XlsxWriter==3.2.9
