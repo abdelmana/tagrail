@@ -23,7 +23,7 @@ email-validator>=2.1.0
 httpx>=0.27.0
 
 # AWS (inventory, tagging, CloudTrail, Bedrock)
-boto3>=1.34.0
+boto3>=1.45.0
 botocore>=1.34.0
 
 # Agentic AI (Strands Agents on Amazon Bedrock)
