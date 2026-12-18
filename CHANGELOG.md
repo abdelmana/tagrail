@@ -6,8 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- `scripts/demo_data.py`: try Tagrail without AWS on a fictitious company (30 days of history, no AWS call).
-- README screenshots and demo video (demo data only).
+- `scripts/demo_data.py`: try Tagrail without AWS on a fictitious company. `seed` replays 30 days of history;
+  `serve` runs the API with a fake AWS (live scans, agent runs, remediations) and a simulated copilot model.
+- README screenshots, GIFs and demo videos (demo data only).
 
 ### Fixed
 - ECharts warning on the donut chart (empty title / graphic options).

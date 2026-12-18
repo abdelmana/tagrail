@@ -1,12 +1,13 @@
-"""Fill an EMPTY Tagrail database with a fictitious company ("Acme") to try the console without any AWS account.
+"""Try Tagrail without any AWS account, on a fictitious company ("Acme").
 
-    DATABASE_URL=sqlite:///./demo.db python scripts/demo_data.py
-    DATABASE_URL=sqlite:///./demo.db uvicorn app.main:app --app-dir backend --port 8000
+    DATABASE_URL=sqlite:///./demo.db python scripts/demo_data.py seed    # fill an EMPTY database (30 days of history)
+    DATABASE_URL=sqlite:///./demo.db python scripts/demo_data.py serve   # API on :8000; then cd frontend && npm run dev
 
-Nothing is sent to AWS: the scans read an in-memory fake estate, CloudTrail answers are made up and the remediations
-write into that fake estate. About 30 days of history are replayed through the real scan, analysis and remediation
-code, so every page (trends, regressions, Compare, remediation history) has consistent data.
-Refuses to run on a database that already has accounts.
+Nothing is sent to AWS: scans read an in-memory fake estate, CloudTrail answers are made up and remediations write
+into that fake estate. The history is replayed through the real scan, analysis and remediation code. `serve` keeps the
+fake AWS inside the server, so scans, agent runs and remediations work live from the console, and the copilot runs on
+a SIMULATED model (scripted wording, real tools and real plans). `seed` refuses a database that already has accounts;
+`serve` refuses a database with non-demo accounts.
 """
 from __future__ import annotations
 
@@ -31,7 +32,6 @@ from app.models.account import Account  # noqa: E402
 from app.models.inventory import Resource, ScanRun  # noqa: E402
 from app.services import remediation_service as rs  # noqa: E402
 from app.services import scanner  # noqa: E402
-from app.services.rules_engine import apply_changes  # noqa: E402
 from app.services.settings_service import get_platform_settings  # noqa: E402
 from app.services.taxonomy_service import TEMPLATES, import_taxonomy  # noqa: E402
 
@@ -110,6 +110,23 @@ class Estate:
             t.pop("Application", None)
         return t
 
+    def live_one_day(self) -> None:
+        """New resources, deletions, regressions and owners fixing their own tags."""
+        rnd = self.rnd
+        arns = list(self.items)
+        for _ in range(rnd.randint(4, 10)):
+            self.create(rnd.choices(ACCOUNTS, weights=[3, 2, 4, 1, 3])[0])
+        for arn in rnd.sample(arns, min(len(arns), rnd.randint(2, 5))):
+            self.items.pop(arn, None)
+        for arn in rnd.sample(list(self.items), rnd.randint(2, 6)):  # regressions
+            self.items[arn]["tags"] = self.damage(self.items[arn]["tags"])
+        core = ("Environment", "Owner", "Application", "CostCenter")
+        for arn in rnd.sample(list(self.items), min(len(self.items), 60)):
+            it = self.items[arn]
+            good = self.good_tags(arn, it["app"], it["env"])
+            if any(it["tags"].get(k) != v for k, v in good.items() if k in core) and rnd.random() < 0.12:
+                it["tags"] = {**it["tags"], **{k: v for k, v in good.items() if k not in it["tags"] or k in core}}
+
     def create(self, account: tuple, quality: float | None = None) -> str:
         name, acct, regions, q, env = account
         self.counter += 1
@@ -148,13 +165,51 @@ def _retime(db, real_start: datetime, when: datetime) -> None:
     db.commit()
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--seed", type=int, default=7)
-    p.add_argument("--days", type=int, default=DAYS)
-    args = p.parse_args()
-    rnd = random.Random(args.seed)
+def install_fake_aws(estate: Estate, rnd: random.Random, slow: bool = False) -> None:
+    """Every AWS call of the scan, the attribution and the tag writes goes to the in-memory estate."""
+    import time
 
+    from app.services import tagger
+
+    def collect(_session, account, region, report=None):
+        items = [(arn, dict(it["tags"])) for arn, it in estate.items.items()
+                 if it["account"] == account.aws_account_id and it["region"] == region]
+        if slow:  # pages like the Tagging API, slow enough to follow the progress in the Scan Center
+            for n in range(1, len(items) // 50 + 2):
+                time.sleep(1.6)
+                if report:
+                    report(n, min(len(items), n * 50))
+        return items
+
+    def current_tags(_session, _account, _region, arn):
+        return dict(estate.items[arn]["tags"]) if arn in estate.items else {}
+
+    def apply(_session, _account, _region, arn, set_tags, remove_keys, current=None):
+        if slow:
+            time.sleep(0.6)
+        if arn in estate.items:
+            tags = {k: v for k, v in estate.items[arn]["tags"].items() if k not in remove_keys}
+            estate.items[arn]["tags"] = {**tags, **set_tags}
+
+    def trail(*a, **k):
+        if slow:
+            time.sleep(0.4)
+        return _fake_trail(rnd, datetime.now(timezone.utc))(*a, **k)
+
+    def session(_account):
+        return object()
+
+    scanner.get_cached_session = rs.get_cached_session = session
+    scanner._collect_links = lambda *a, **k: {}
+    scanner._collect_tagging_api = collect
+    scanner.attribution.lookup = trail
+    tagger.get_current_tags, tagger.apply = current_tags, apply
+    from app.routers import inventory
+    inventory.get_cached_session = session
+
+
+def seed(args) -> None:
+    rnd = random.Random(args.seed)
     init_db()
     db = SessionLocal()
     if db.query(Account).count():
@@ -193,24 +248,11 @@ def main() -> None:
     for acc in ACCOUNTS:
         for _ in range({"acme-prod": 260, "acme-staging": 130, "acme-dev": 150, "acme-data": 110, "acme-sandbox": 60}[acc[0]]):
             estate.create(acc)
-
-    # Fake AWS for the real scan / remediation code.
-    scanner.get_cached_session = lambda _account: object()
-    scanner._collect_links = lambda *a, **k: {}
-    scanner._collect_tagging_api = lambda _s, account, region, report=None: [
-        (arn, dict(it["tags"])) for arn, it in estate.items.items()
-        if it["account"] == account.aws_account_id and it["region"] == region]
-
-    def execute(_db, res, changes, expected_before):
-        current = dict(estate.items[res.arn]["tags"]) if res.arn in estate.items else {}
-        after = apply_changes(current, changes)
-        if res.arn in estate.items:
-            estate.items[res.arn]["tags"] = after
-        return current, after
-    rs._execute = execute
+    install_fake_aws(estate, rnd)
 
     from app.ai import jobs as ai_jobs
     from app.config import get_settings
+    from app.models.remediation import Proposal
     admin = get_settings().first_admin_email
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     for day in range(args.days, -1, -1):
@@ -218,22 +260,8 @@ def main() -> None:
         real_start = datetime.now(timezone.utc) - timedelta(seconds=1)
         scanner.utcnow = lambda when=when: when
         scanner.attribution.lookup = _fake_trail(rnd, when)
-
         if day != args.days:  # life of the estate since yesterday
-            arns = list(estate.items)
-            for _ in range(rnd.randint(4, 10)):
-                estate.create(rnd.choices(ACCOUNTS, weights=[3, 2, 4, 1, 3])[0])
-            for arn in rnd.sample(arns, rnd.randint(2, 5)):
-                estate.items.pop(arn, None)
-            for arn in rnd.sample(list(estate.items), rnd.randint(2, 6)):  # regressions
-                estate.items[arn]["tags"] = estate.damage(estate.items[arn]["tags"])
-            for arn in rnd.sample(list(estate.items), 60):  # some owners fix their own tags
-                it = estate.items[arn]
-                good = estate.good_tags(arn, it["app"], it["env"])
-                if any(it["tags"].get(k) != v for k, v in good.items() if k in ("Environment", "Owner", "Application",
-                                                                                 "CostCenter")) and rnd.random() < 0.12:
-                    it["tags"] = {**it["tags"], **{k: v for k, v in good.items() if k not in it["tags"] or
-                                                   k in ("Environment", "Owner", "Application", "CostCenter")}}
+            estate.live_one_day()
 
         scan = ScanRun(id=str(uuid.uuid4()), status="running", trigger="schedule" if day else "manual",
                        started_at=when, account_ids_json="[]")
@@ -248,7 +276,6 @@ def main() -> None:
             sample = rnd.sample(ids, min(len(ids), 160))
             job = ai_jobs.new_job(db, {"ids": sample}, len(sample), False, 0, admin)
             ai_jobs.analyze(db, job.id, sample, False, "en", admin)
-            from app.models.remediation import Proposal
             if day > 1:  # the last campaign stays pending for review in the console
                 props = [p.id for p in db.query(Proposal).filter(Proposal.status == "pending").limit(60)]
                 rs.apply_many(db, props, admin, auto_approve=True)
@@ -258,7 +285,191 @@ def main() -> None:
         print(f"{when:%Y-%m-%d}  {last.total:>5} resources  {last.score:>5.1f}%  regressions {last.regressions}")
 
     db.close()
-    print("Done. Sign in with the first administrator (FIRST_ADMIN_EMAIL / FIRST_ADMIN_PASSWORD).")
+    print("Done. Start the console with: python scripts/demo_data.py serve")
+
+
+# ── Simulated AI (demo only) ───────────────────────────────────────────────
+
+def _simulated_model():
+    """A scripted stand-in for the LLM. It drives the REAL copilot loop: it picks real Tagrail tools from keywords,
+    the tools run on the demo database (plans are really created) and the answer is written from their real results.
+    Only the wording is scripted. Never used outside `demo_data.py serve`."""
+    import asyncio
+
+    from strands.models.model import Model
+
+    def data(result: dict) -> dict:
+        for c in result.get("content") or []:
+            if isinstance(c, dict) and c.get("text"):
+                try:
+                    return json.loads(c["text"].removeprefix("<data>").removesuffix("</data>").replace("<\\/", "</"))
+                except ValueError:
+                    return {}
+        return {}
+
+    def choose(prompt: str) -> tuple[str, list[tuple[str, dict]]]:
+        acc = next((a[0] for a in ACCOUNTS if a[0] in prompt), "")
+        if any(w in prompt for w in ("restore", "revert", "undo")):
+            return ("I'll prepare a restore of the open regressions.",
+                    [("preview_restore_regressions", {"account": acc} if acc else {})])
+        if any(w in prompt for w in ("fix", "missing", "correct")):
+            keys = [k for k in ("Owner", "CostCenter", "Application", "Environment") if k.lower() in prompt]
+            where = f" of {acc}" if acc else ""
+            return (f"I'll prepare a fix of the non-compliant resources{where} from the taxonomy rules and their "
+                    "neighbours.", [("preview_fix", {"account": acc, **({"keys": keys} if keys else {})})])
+        return ("Let me check the compliance KPIs and who caused the regressions of the last 7 days.",
+                [("compliance_overview", {}), ("attribution", {"days": 7})])
+
+    def overview_answer(ov: dict, at: dict) -> str:
+        k = ov.get("kpis", {})
+        lines = [f"**Compliance is {k.get('compliance_rate')}%** — {k.get('compliant')} of {k.get('total')} resources "
+                 f"(weighted score {k.get('score')}).", "",
+                 f"Last 7 days: **{ov.get('regressions_7d')} regressions**, **{ov.get('fixed_7d')} fixes**, "
+                 f"{ov.get('pending_proposals')} proposals waiting for review.", "",
+                 "| Account | Resources | Rate |", "|---|---:|---:|"]
+        lines += [f"| {a['name']} | {a['total']} | {a['rate']}% |" for a in ov.get("worst_accounts", [])[:3]]
+        actors = at.get("actors") or []
+        if actors:
+            lines += ["", "**Who broke tags this week**"]
+            lines += [f"- **{a['actor']}** — {a['count']} regression(s) via {', '.join(a.get('tools') or {})}"
+                      for a in actors[:3]]
+        tools_ = at.get("tools") or []
+        if tools_:
+            top, total = tools_[0], sum(t["count"] for t in tools_) or 1
+            tip = {"console": "enforce Tag Policies / SCPs on console changes",
+                   "terraform": "fix the modules' `default_tags`"}.get(top["tool"], "check the pipelines")
+            lines += ["", f"Most regressions come through the **{top['tool']}** "
+                          f"({round(100 * top['count'] / total)}%): {tip}."]
+        top_v = ", ".join(f"{v['key']} ({v['count']})" for v in ov.get("top_violations", [])[:3])
+        lines += ["", f"Most violated keys: {top_v}. Shall I prepare a fix for the worst account?"]
+        return "\n".join(lines)
+
+    def plan_answer(plan: dict) -> str:
+        if plan.get("error"):
+            return f"I could not prepare it: {plan['error']}. Try a narrower perimeter."
+        groups = ", ".join(f"`{g['key']}` → {g.get('to') or 'removed'} ({g['count']})" for g in plan.get("groups", [])[:4])
+        skipped = plan.get("skipped") if isinstance(plan.get("skipped"), dict) else {}
+        why = ", ".join(f"{k.replace('_', ' ')}: {v}" for k, v in skipped.items() if v)
+        return (f"**{plan.get('title', 'Plan ready')}** — {plan.get('resources', 0)} resource(s), "
+                f"{plan.get('changes', 0)} change(s){': ' + groups if groups else ''}."
+                + (f" Skipped — {why}." if why else "")
+                + "\n\nNothing has changed yet: validate or cancel in the card below.")
+
+    class SimulatedModel(Model):
+        def __init__(self):
+            self.config = {"model_id": "simulated"}
+
+        def update_config(self, **kw):
+            self.config.update(kw)
+
+        def get_config(self):
+            return self.config
+
+        async def structured_output(self, output_model, prompt, system_prompt=None, **kw):
+            raise RuntimeError("Simulated model: this AI feature is not available in the demo.")
+            yield  # an async generator, like the real models
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kw):
+            async def text(t: str):
+                words = t.split(" ")
+                for i in range(0, len(words), 3):
+                    yield {"contentBlockDelta": {"delta": {"text": " ".join(words[i:i + 3]) + " "}}}
+                    await asyncio.sleep(0.04)
+                yield {"contentBlockStop": {}}
+
+            yield {"messageStart": {"role": "assistant"}}
+            last = messages[-1] if messages else {"content": []}
+            blocks = [b for b in last.get("content", []) if isinstance(b, dict)]
+            results = [b["toolResult"] for b in blocks if "toolResult" in b]
+            if results:
+                names = {b["toolUse"]["toolUseId"]: b["toolUse"]["name"] for b in messages[-2].get("content", [])
+                         if isinstance(b, dict) and "toolUse" in b} if len(messages) > 1 else {}
+                got = {names.get(r["toolUseId"], "?"): data(r) for r in results}
+                body = (overview_answer(got["compliance_overview"], got.get("attribution", {}))
+                        if "compliance_overview" in got else plan_answer(next(iter(got.values()), {})))
+                async for ev in text(body):
+                    yield ev
+                stop = "end_turn"
+            elif "compliance_overview" in {t["name"] for t in tool_specs or []}:
+                prompt = " ".join(b.get("text", "") for b in blocks).lower().split("[screen context")[0]
+                preface, calls = choose(prompt)
+                async for ev in text(preface + "\n\n"):
+                    yield ev
+                for name, args in calls:
+                    yield {"contentBlockStart": {"start": {"toolUse": {"toolUseId": f"sim-{uuid.uuid4().hex[:12]}",
+                                                                        "name": name}}}}
+                    yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(args)}}}}
+                    yield {"contentBlockStop": {}}
+                stop = "tool_use"
+            else:
+                async for ev in text("This feature needs a real model: the demo only simulates the copilot."):
+                    yield ev
+                stop = "end_turn"
+            yield {"messageStop": {"stopReason": stop}}
+            yield {"metadata": {"usage": {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0},
+                                "metrics": {"latencyMs": 1}}}
+
+    return SimulatedModel()
+
+
+def serve(args) -> None:
+    """The API on the demo database with the fake AWS and the simulated copilot inside the server process: scans,
+    agent runs, remediations and the copilot work live from the console."""
+    import uvicorn
+
+    from app.ai import llm
+    from app.models.ai_config import AIConfig
+
+    init_db()
+    rnd = random.Random()
+    db = SessionLocal()
+    demo_ids = {a[1] for a in ACCOUNTS}
+    accounts = {a.id: a.aws_account_id for a in db.query(Account)}
+    if not accounts:
+        sys.exit("Empty database: run `python scripts/demo_data.py seed` first.")
+    if set(accounts.values()) - demo_ids:
+        sys.exit("This database has non-demo accounts: `serve` only runs on a database created by `seed`.")
+    estate = Estate(rnd)
+    env_of = {acct: env for _n, acct, _r, _q, env in ACCOUNTS}
+    for r in db.query(Resource).filter(Resource.deleted_at.is_(None)):
+        tags = json.loads(r.tags_json or "{}")
+        app_name = tags.get("Application") if tags.get("Application") in APPS else rnd.choice(APPS)
+        estate.items[r.arn] = {"account": accounts.get(r.account_id), "region": r.region, "tags": tags,
+                               "app": app_name, "env": env_of.get(accounts.get(r.account_id), "dev")}
+    cfg = db.get(AIConfig, "default") or AIConfig(id="default")
+    cfg.enabled, cfg.model_id = True, "simulated-demo-model"
+    db.merge(cfg)
+    db.commit()
+    db.close()
+
+    install_fake_aws(estate, rnd, slow=True)
+    original = scanner.run_scan
+
+    def run_scan(scan_id: str) -> None:
+        estate.live_one_day()  # something happens between two scans
+        original(scan_id)
+    scanner.run_scan = run_scan
+    model = _simulated_model()
+    llm.build_model = lambda *a, **k: model
+    print(f"Demo API on http://127.0.0.1:{args.port} — fake AWS and simulated copilot: nothing leaves this machine.")
+    uvicorn.run(app.main.app, host="127.0.0.1", port=args.port, log_level="warning")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="cmd")
+    s = sub.add_parser("seed", help="fill an empty database (default)")
+    s.add_argument("--seed", type=int, default=7)
+    s.add_argument("--days", type=int, default=DAYS)
+    v = sub.add_parser("serve", help="API on the demo database, with fake AWS and a simulated copilot")
+    v.add_argument("--port", type=int, default=8000)
+    args = p.parse_args()
+    if args.cmd == "serve":
+        serve(args)
+    else:
+        if args.cmd is None:
+            args.seed, args.days = 7, DAYS
+        seed(args)
 
 
 if __name__ == "__main__":
