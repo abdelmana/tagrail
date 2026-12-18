@@ -114,8 +114,6 @@ export function DonutChart({ slices, onPick, height = 200, center }: {
   const option = useMemo<EChartsCoreOption>(() => ({
     animationDuration: 600,
     tooltip: { trigger: "item", ...tooltip(p), formatter: "{b}: {c} ({d}%)" },
-    title: undefined,
-    graphic: undefined,
     series: [{
       type: "pie", radius: ["58%", "82%"], avoidLabelOverlap: true, padAngle: 2,
       itemStyle: { borderRadius: 6, borderColor: p.panel, borderWidth: 2 },

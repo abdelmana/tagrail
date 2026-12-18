@@ -8,8 +8,8 @@ export interface FormatPreset {
 export const FORMAT_PRESETS: FormatPreset[] = [
   { id: "enum", example: "prod, ppd, dev" },
   { id: "free", example: "—" },
-  { id: "email", example: "jean.dupont@corp.fr" },
-  { id: "url", example: "https://git.corp/app" },
+  { id: "email", example: "jane.doe@example.com" },
+  { id: "url", example: "https://git.example.com/app" },
   { id: "number", example: "4200" },
   { id: "date", example: "2026-10-02" },
   { id: "uuid", example: "3f2b…-9c1d" },
