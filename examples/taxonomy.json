@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "dimensions": [
+    {
+      "key": "Environment",
+      "label": "Environment",
+      "description": "Lifecycle stage of the resource",
+      "required": true,
+      "severity": "high",
+      "value_type": "enum",
+      "case_policy": "lower",
+      "aliases": [
+        "env",
+        "ENV",
+        "environment",
+        "Env"
+      ],
+      "applies_to": [],
+      "ai_hint": "Infer from the resource or account name (e.g. -prd-, -dev-).",
+      "values": [
+        {
+          "value": "prd",
+          "label": "Production",
+          "aliases": [
+            "prod",
+            "production"
+          ]
+        },
+        {
+          "value": "stg",
+          "label": "Staging",
+          "aliases": [
+            "staging",
+            "preprod",
+            "ppd"
+          ]
+        },
+        {
+          "value": "dev",
+          "label": "Development",
+          "aliases": [
+            "develop",
+            "development"
+          ]
+        },
+        {
+          "value": "sbx",
+          "label": "Sandbox",
+          "aliases": [
+            "sandbox",
+            "poc"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "Owner",
+      "label": "Owner",
+      "required": true,
+      "severity": "high",
+      "value_type": "email",
+      "case_policy": "lower",
+      "aliases": [
+        "owner",
+        "OWNER",
+        "contact"
+      ]
+    },
+    {
+      "key": "CostCenter",
+      "label": "Cost center",
+      "required": true,
+      "severity": "critical",
+      "value_type": "regex",
+      "pattern": "^CC-[0-9]{4}$",
+      "case_policy": "upper",
+      "aliases": [
+        "costcenter",
+        "cost-center",
+        "cost_center"
+      ]
+    },
+    {
+      "key": "BusinessUnit",
+      "label": "Business unit",
+      "required": true,
+      "severity": "medium",
+      "value_type": "enum",
+      "values": [
+        {
+          "value": "retail",
+          "label": "Retail"
+        },
+        {
+          "value": "corporate",
+          "label": "Corporate"
+        }
+      ]
+    },
+    {
+      "key": "Application",
+      "label": "Application",
+      "required": true,
+      "severity": "high",
+      "value_type": "enum",
+      "parent_key": "BusinessUnit",
+      "values": [
+        {
+          "value": "checkout",
+          "label": "Checkout",
+          "parent": "retail"
+        },
+        {
+          "value": "hr-portal",
+          "label": "HR Portal",
+          "parent": "corporate"
+        }
+      ]
+    },
+    {
+      "key": "DataClassification",
+      "label": "Data classification",
+      "required": false,
+      "severity": "medium",
+      "value_type": "enum",
+      "case_policy": "lower",
+      "applies_to": [
+        "s3:*",
+        "rds:*",
+        "dynamodb:*"
+      ],
+      "default_value": "internal",
+      "values": [
+        {
+          "value": "public"
+        },
+        {
+          "value": "internal"
+        },
+        {
+          "value": "confidential"
+        },
+        {
+          "value": "restricted"
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "name": "Production requires a data classification",
+      "kind": "requires",
+      "severity": "high",
+      "config": {
+        "if": {
+          "key": "Environment",
+          "in": [
+            "prd"
+          ]
+        },
+        "then_required": [
+          "DataClassification"
+        ]
+      }
+    },
+    {
+      "name": "Generic owner values are forbidden",
+      "kind": "forbidden_value",
+      "severity": "medium",
+      "config": {
+        "key": "Owner",
+        "values": [
+          "tbd",
+          "unknown",
+          "none",
+          "n/a"
+        ]
+      }
+    }
+  ]
+}

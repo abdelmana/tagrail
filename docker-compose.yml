@@ -1,0 +1,77 @@
+# Tagrail — local stack
+#   docker compose up --build -d
+#   Console : http://localhost:3080   (API docs : http://localhost:8000/api/docs)
+#
+# Optional secrets / settings come from backend/.env at runtime (copy backend/.env.example; never baked into the image).
+# Local AWS profiles (~/.aws) are mounted read-only: create accounts of type "Local profile" in the console, or
+# "AssumeRole" with the default credential chain (AWS_PROFILE).
+# Behind a TLS-intercepting proxy, mount its CA and set AWS_CA_BUNDLE in backend/.env.
+#
+# Database: PostgreSQL 16 (service postgres, volume tagrail-pg-data, not published on the host). Its password comes
+# from TAGRAIL_PG_PASSWORD (shell or ./.env) and defaults to a local-only value.
+
+services:
+  backend:
+    build:
+      context: ./backend
+      args: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
+    image: tagrail-backend:dev
+    container_name: tagrail-backend
+    restart: unless-stopped
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg2://tagrail:${TAGRAIL_PG_PASSWORD:-tagrail-local}@postgres:5432/tagrail
+      FRONTEND_URL: http://localhost:3080
+      SCHEDULER_ENABLED: "true"
+      TAGGING_ERROR_LOG: /app/logs/tagging-errors.jsonl
+      AWS_SDK_LOAD_CONFIG: "1"
+    ports:
+      - "8000:8000"
+    volumes:
+      - tagrail-data:/app/data
+      # Failed tagging attempts land in ./logs/tagging-errors.jsonl on the host.
+      - ./logs:/app/logs
+      - ${USERPROFILE:-${HOME}}/.aws:/home/tagrail/.aws:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [tagrail]
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: tagrail-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tagrail
+      POSTGRES_USER: tagrail
+      POSTGRES_PASSWORD: ${TAGRAIL_PG_PASSWORD:-tagrail-local}
+    volumes:
+      - tagrail-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tagrail -d tagrail"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [tagrail]
+
+  frontend:
+    build:
+      context: ./frontend
+      args: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
+    image: tagrail-frontend:dev
+    container_name: tagrail-frontend
+    restart: unless-stopped
+    ports:
+      - "3080:8080"
+    depends_on: [backend]
+    networks: [tagrail]
+
+volumes:
+  tagrail-data:
+  tagrail-pg-data:
+
+networks:
+  tagrail:

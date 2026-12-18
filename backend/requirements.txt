@@ -1,0 +1,42 @@
+# Tagrail backend
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9
+
+# Database (SQLite dev / PostgreSQL prod)
+sqlalchemy>=2.0.30
+alembic>=1.13  # schema migrations, applied automatically at startup (app/migrate.py)
+psycopg2-binary>=2.9.9
+
+# Configuration
+pydantic>=2.7.0
+pydantic-settings>=2.2.1
+python-dotenv>=1.0.1
+
+# Auth: JWT + password hashing + secrets encryption
+python-jose[cryptography]>=3.3.0
+bcrypt>=4.1.0
+cryptography>=42.0.0
+email-validator>=2.1.0
+
+# Outbound HTTP (OIDC, connectors, webhooks)
+httpx>=0.27.0
+
+# AWS (inventory, tagging, CloudTrail, Bedrock)
+boto3>=1.34.0
+botocore>=1.34.0
+
+# Agentic AI (Strands Agents on Amazon Bedrock)
+strands-agents==1.57.2
+
+# Excel reports (write-only, constant_memory)
+XlsxWriter==3.2.9
+
+# Scheduling
+APScheduler>=3.10.4
+
+# LDAP (optional)
+# ldap3>=2.9.1
+
+# Tests
+pytest>=8.0.0

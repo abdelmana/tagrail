@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never paste account IDs, ARNs, tag values or credentials from your environment** — redact them.
+        Security issues: see SECURITY.md instead of opening an issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to …
+        2. Click …
+        3. See error
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Tagrail version or commit
+    validations: { required: true }
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: Deployment
+      options: [Docker Compose, Kubernetes, Local development, Other]
+    validations: { required: true }
+  - type: dropdown
+    id: db
+    attributes:
+      label: Database
+      options: [PostgreSQL, SQLite]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (redacted)
+      render: text
