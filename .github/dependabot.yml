@@ -3,6 +3,8 @@ updates:
   - package-ecosystem: pip
     directory: /backend
     schedule: { interval: weekly }
+    # ">=" requirements already allow new releases (CI and images install the latest): only pinned ones get PRs.
+    versioning-strategy: increase-if-necessary
     open-pull-requests-limit: 3
     groups:
       python-minor-patch:
@@ -19,6 +21,9 @@ updates:
       - dependency-name: tailwindcss
         update-types: ["version-update:semver-major"]
       - dependency-name: tailwind-merge
+        update-types: ["version-update:semver-major"]
+      # TypeScript 7 (native compiler) needs its own migration.
+      - dependency-name: typescript
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
