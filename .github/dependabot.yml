@@ -15,8 +15,10 @@ updates:
       npm-minor-patch:
         update-types: [minor, patch]
     ignore:
-      # Tailwind 4 needs a migration of the config and styles: done by hand.
+      # Tailwind 4 needs a migration of the config and styles: done by hand (tailwind-merge 3 requires Tailwind 4).
       - dependency-name: tailwindcss
+        update-types: ["version-update:semver-major"]
+      - dependency-name: tailwind-merge
         update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
